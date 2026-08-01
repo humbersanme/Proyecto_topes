@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>GeoDrill AI — Hub Multipozos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: #0d1117; color: #e6edf3; font-family: 'Inter', sans-serif; cursor: default; }
+        .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; position: relative; }
+        .custom-loader { border: 3px solid #30363d; border-top: 3px solid #58a6ff; border-radius: 50%; width: 32px; height: 32px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #0d1117; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #30363d; border-radius: 10px; }
+
+        #tooltip {
+            position: fixed; display: none; background: rgba(13, 17, 23, 0.98); border: 1px solid #58a6ff;
+            padding: 12px; border-radius: 6px; font-family: 'JetBrains Mono', monospace; font-size: 11px;
+            pointer-events: none; z-index: 9999; box-shadow: 0 10px 30px rgba(0,0,0,0.6); min-width: 200px;
+        }
+        .tt-row { display: flex; justify-content: space-between; margin-bottom: 4px; border-bottom: 1px solid #30363d; padding-bottom: 2px; }
+        .tt-label { color: #8b949e; text-transform: uppercase; font-size: 9px; }
+        .tt-val { font-weight: bold; }
+        #crosshair { position: absolute; left: 0; width: 100%; height: 1px; background: rgba(88, 166, 255, 0.4); display: none; pointer-events: none; z-index: 10; }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <!-- TOOLTIP PROFESIONAL -->
+    <div id="tooltip"></div>
+
+    <header class="h-14 border-b border-[#30363d] bg-[#161b22] flex items-center justify-between px-8 shrink-0">
+        <div class="flex items-center gap-6">
+            <span class="text-sm font-bold uppercase tracking-widest text-blue-400">GeoDrill AI Hub</span>
+            <select id="wellSelector" class="bg-[#0d1117] border border-[#30363d] text-xs px-3 py-1 rounded text-gray-300 outline-none focus:border-blue-500">
+                <option value="Pozo_1">POZO 1 (Acacias)</option>
+                <option value="Pozo_2">POZO 2 (Sup-9761)</option>
+                <option value="Pozo_3">POZO 3 (45-9133)</option>
+            </select>
+        </div>
+        <div class="flex gap-3">
+            <button onclick="verCorrelacion()" class="bg-[#21262d] hover:bg-[#30363d] text-gray-300 border border-[#30363d] px-6 py-1.5 rounded text-[11px] font-bold transition-all">
+                📊 VER CORRELACIÓN
+            </button>
+            <button onclick="iniciar()" id="btnRun" class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-1.5 rounded text-[11px] font-bold transition-all shadow-lg">
+                EJECUTAR ANÁLISIS DEL POZO
+            </button>
+        </div>
+    </header>
+
+    <div class="flex flex-1 overflow-hidden">
+        <aside class="w-80 border-r border-[#30363d] p-6 flex flex-col shrink-0">
+            <h2 id="sideTitle" class="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-6">Topes Detectados</h2>
+            <div id="lista" class="flex-1 overflow-y-auto space-y-2 custom-scrollbar pr-2 text-center mt-10">
+                <p class="text-gray-600 text-[11px] italic">Seleccione un pozo y ejecute el análisis.</p>
+            </div>
+            
+            <div id="dl-box" class="hidden mt-6 pt-6 border-t border-[#30363d] space-y-2">
+                <a id="linkCSV" href="#" download class="block w-full bg-emerald-900/20 text-emerald-400 border border-emerald-500/30 p-2 rounded text-[10px] font-bold text-center hover:bg-emerald-900/40 transition-all">DESCARGAR CSV</a>
+                <a id="linkPNG" href="#" download class="block w-full bg-blue-900/20 text-blue-400 border border-blue-500/30 p-2 rounded text-[10px] font-bold text-center hover:bg-blue-900/40 transition-all">DESCARGAR WELL LOG</a>
+            </div>
+        </aside>
+
+        <main class="flex-1 p-4 relative overflow-hidden bg-[#0d1117]">
+            <div id="loader" class="hidden absolute inset-0 bg-[#0d1117]/95 z-50 flex flex-col items-center justify-center">
+                <div class="custom-loader mb-4"></div>
+                <p id="loaderText" class="text-blue-400 font-mono text-[10px] tracking-widest uppercase">Procesando...</p>
+            </div>
+
+            <div class="card h-full w-full flex flex-col items-center overflow-y-auto p-4 custom-scrollbar" id="logContainer">
+                <div id="crosshair"></div>
+                <img id="logImg" src="" alt="Well Log" class="hidden max-w-full h-auto rounded cursor-crosshair shadow-2xl">
+                <div id="placeholder" class="h-full flex flex-col items-center justify-center text-gray-700 opacity-40">
+                    <p class="text-sm font-mono tracking-tighter">SISTEMA MULTI-POZO LISTO</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let curveData = [];
+        let isCorrelationMode = false;
+
+        async function verCorrelacion() {
+            const loader = document.getElementById('loader');
+            const logImg = document.getElementById('logImg');
+            const placeholder = document.getElementById('placeholder');
+            const sideTitle = document.getElementById('sideTitle');
+            const lista = document.getElementById('lista');
+
+            isCorrelationMode = true; 
+            loader.classList.remove('hidden');
+            document.getElementById('loaderText').innerText = "GENERANDO CORRELACIÓN...";
+
+            try {
+                const response = await fetch('/run_correlation');
+                const data = await response.json();
+                if (data.status === "success") {
+                    curveData = data.correlation_data; 
+                    logImg.src = data.image_url + "?t=" + new Date().getTime();
+                    logImg.classList.remove('hidden');
+                    placeholder.classList.add('hidden');
+                    sideTitle.innerText = "Info Correlación";
+                    lista.innerHTML = `<p class="text-[10px] text-gray-400 p-4 border border-blue-900/20 bg-blue-900/10 rounded text-left">Comparación de ROP suavizada (Pozos 1, 2 y 3). Mueva el cursor para comparar valores en la misma profundidad.</p>`;
+                    configurarTooltip();
+                }
+            } catch (e) { alert("Error en correlación"); }
+            finally { loader.classList.add('hidden'); }
+        }
+
+        async function iniciar() {
+            const wellId = document.getElementById('wellSelector').value;
+            const btn = document.getElementById('btnRun');
+            const loader = document.getElementById('loader');
+            const logImg = document.getElementById('logImg');
+            const lista = document.getElementById('lista');
+            const dlBox = document.getElementById('dl-box');
+            const sideTitle = document.getElementById('sideTitle');
+
+            isCorrelationMode = false; 
+            btn.disabled = true;
+            loader.classList.remove('hidden');
+            document.getElementById('loaderText').innerText = "CORRIENDO MACHINE LEARNING...";
+            sideTitle.innerText = "Topes Detectados";
+
+            try {
+                const response = await fetch(`/run_analysis?well=${wellId}`);
+                const data = await response.json();
+
+                if (data.status === "success") {
+                    curveData = data.curve_data;
+                    const ts = new Date().getTime();
+                    logImg.src = data.image_url + "?t=" + ts;
+                    logImg.classList.remove('hidden');
+                    document.getElementById('placeholder').classList.add('hidden');
+                    
+                    // --- MODIFICACIÓN AQUÍ ---
+                    const linkCSV = document.getElementById('linkCSV');
+                    linkCSV.href = data.csv_url;
+                    // Forzamos el nombre del archivo para que coincida con tu imagen
+                    linkCSV.setAttribute('download', `tops_detectados_${wellId}.csv`); 
+                    
+                    document.getElementById('linkPNG').href = data.image_url + "?t=" + ts;
+                    dlBox.classList.remove('hidden');
+
+                    lista.innerHTML = "";
+                    data.tops.forEach(t => {
+                        lista.innerHTML += `
+                            <div class="p-3 bg-[#0d1117] border border-[#30363d] rounded hover:border-blue-500/50 transition-all font-mono text-xs">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-blue-400 font-bold">${t.MD_ft.toFixed(1)} ft</span>
+                                    <span class="text-[10px] text-gray-500 bg-gray-800 px-1 rounded">${(t.Confidence*100).toFixed(0)}%</span>
+                                </div>
+                            </div>`;
+                    });
+                    configurarTooltip();
+                } else { alert("ERROR: " + data.message); }
+            } catch (err) { alert("🚨 ERROR DE CONEXIÓN"); }
+            finally { btn.disabled = false; loader.classList.add('hidden'); }
+        }
+
+        function configurarTooltip() {
+            const logImg = document.getElementById('logImg');
+            const tooltip = document.getElementById('tooltip');
+            const crosshair = document.getElementById('crosshair');
+
+            logImg.onmousemove = function(e) {
+                if (!curveData || curveData.length === 0) return;
+                const rect = logImg.getBoundingClientRect();
+                const yPixels = e.clientY - rect.top;
+                
+                const pct = Math.max(0, Math.min(1, yPixels / rect.height));
+                const index = Math.floor(pct * (curveData.length - 1));
+                const d = curveData[index];
+
+                if (d) {
+                    crosshair.style.display = 'block';
+                    crosshair.style.top = yPixels + 'px';
+                    tooltip.style.display = 'block';
+                    tooltip.style.left = (e.clientX + 20) + 'px';
+                    tooltip.style.top = (e.clientY - 40) + 'px';
+
+                    if (isCorrelationMode) {
+                        tooltip.innerHTML = `
+                            <div class="tt-row"><span class="tt-label">Prof:</span><span class="tt-val" style="color:#fff">${d.MD_ft} ft</span></div>
+                            <div class="tt-row"><span class="tt-label">Pozo 1:</span><span class="tt-val" style="color:#58a6ff">${d.Pozo_1}</span></div>
+                            <div class="tt-row"><span class="tt-label">Pozo 2:</span><span class="tt-val" style="color:#3fb950">${d.Pozo_2}</span></div>
+                            <div class="tt-row"><span class="tt-label">Pozo 3:</span><span class="tt-val" style="color:#bc8cff">${d.Pozo_3}</span></div>
+                        `;
+                    } else {
+                        tooltip.innerHTML = `
+                            <div class="tt-row"><span class="tt-label">Depth:</span><span class="tt-val" style="color:#fff">${d.MD_ft.toFixed(1)} ft</span></div>
+                            <div class="tt-row"><span class="tt-label">ROP:</span><span class="tt-val" style="color:#58a6ff">${d.ROP_smooth.toFixed(2)}</span></div>
+                            <div class="tt-row"><span class="tt-label">Gas:</span><span class="tt-val" style="color:#ff7b72">${d.TotalGas.toFixed(2)}</span></div>
+                            <div class="tt-row"><span class="tt-label">WOB:</span><span class="tt-val" style="color:#f0e040">${d.WOB.toFixed(1)}</span></div>
+                            <div class="tt-row"><span class="tt-label">MSE:</span><span class="tt-val" style="color:#3fb950">${d.MSE.toFixed(0)}</span></div>
+                        `;
+                    }
+                }
+            };
+            logImg.onmouseleave = () => { tooltip.style.display = 'none'; crosshair.style.display = 'none'; };
+        }
+    </script>
+</body>
+</html>
